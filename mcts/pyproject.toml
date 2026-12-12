@@ -1,0 +1,20 @@
+[project]
+name = "mcts"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Haotian Chen", email = "chtunsw@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.5.5",
+    "open-spiel>=2.0.2",
+]
+
+[project.scripts]
+mcts = "mcts:main"
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
