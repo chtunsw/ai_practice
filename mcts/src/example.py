@@ -1,86 +1,58 @@
 import math
 import random
-import numpy as np
+import pyspiel
 
 
-class ConnectFour:
-
-  def __init__(self):
-    self.rows = 6
-    self.cols = 7
-    self.action_size = 7
-
-  def get_initial_state(self):
-    return np.zeros((self.rows, self.cols), dtype=int)
-
-  def get_next_state(self, state, action, player):
-    next_state = state.copy()
-    # Find the lowest empty row in the chosen column
-    row = np.max(np.where(next_state[:, action] == 0))
-    next_state[row, action] = player
-    return next_state
-
-  def get_valid_moves(self, state):
-    # A column is valid if its top row (row 0) is empty
-    return (state[0] == 0).astype(int)
-
-  def check_win(self, state, action):
-    if action is None:
-      return False
-    row = np.min(np.where(state[:, action] != 0))
-    player = state[row, action]
-
-    # Check horizontal, vertical, and two diagonals
-    directions = [(0, 1), (1, 0), (1, 1), (1, -1)]
-    for dr, dc in directions:
-      count = 1
-      for sign in [1, -1]:
-        r, c = row + sign * dr, action + sign * dc
-        while (
-            0 <= r < self.rows
-            and 0 <= c < self.cols
-            and state[r, c] == player
-        ):
-          count += 1
-          r += sign * dr
-          c += sign * dc
-      if count >= 4:
-        return True
-    return False
-
-  def get_value_and_terminated(self, state, action):
-    if self.check_win(state, action):
-      return 1, True
-    if np.sum(self.get_valid_moves(state)) == 0:
-      return 0, True  # Draw
-    return 0, False
+"""
+OpenSpiel (pyspiel) Cheat Sheet for Connect Four MCTS
+-----------------------------------------------------
+pyspiel.load_game(name)     -> Loads C++ game engine ("connect_four"); returns pyspiel.Game.
+game.new_initial_state()    -> Creates empty 6x7 starting board; returns pyspiel.State.
+state.current_player()      -> Returns next player ID: 0 (P1), 1 (P2), or -4 (terminal).
+state.legal_actions()       -> Returns list[int] of open columns (e.g. [0..6], or [] if terminal).
+state.is_terminal()         -> Returns bool indicating if game ended.
+str(state)                  -> Returns ASCII board string ('.', 'x' (P1), 'o' (P2)) for printing.
+state.apply_action(action)  -> Drops piece in column `action` IN-PLACE and flips turn; returns None.
+state.clone()               -> Deep-copies C++ board state; returns new pyspiel.State.
+state.child(action)         -> Clones state and applies `action` in one C++ call; returns new pyspiel.State.
+state.player_return(player) -> Returns float outcome for `player` (0 or 1): 1.0 win, -1.0 loss, 0.0 draw/ongoing.
+state.returns()             -> Returns list[float] for both players: [1.0, -1.0], [-1.0, 1.0], or [0.0, 0.0].
+"""
 
 
 class Node:
 
-  def __init__(self, game, state, parent=None, action_taken=None, player=1):
-    self.game = game
+  def __init__(self, state, parent=None, prev_action=None):
     self.state = state
     self.parent = parent
-    self.action_taken = action_taken
-    self.player = player  # Player whose turn it is at this node
+    self.prev_action = prev_action  # Move that transitioned parent -> this node
+    self.current_player = (
+        state.current_player() if parent is None else 1 - parent.current_player
+    )
 
     self.children = []
-    self.expandable_moves = game.get_valid_moves(state)
+    self.expandable_moves = state.legal_actions()
     self.visit_count = 0
     self.value_sum = 0
 
-  def is_fully_expanded(self):
-    return np.sum(self.expandable_moves) == 0 and len(self.children) > 0
+class MCTS:
 
-  def select(self, c=1.41):
+  def __init__(self, num_searches=5000, c=1.41):
+    self.num_searches = num_searches
+    self.c = c
+
+  def is_fully_expanded(self, node):
+    return len(node.expandable_moves) == 0 and len(node.children) > 0
+
+  def select(self, node):
     best_child = None
     best_ucb = -float("inf")
+    log_parent_visits = math.log(node.visit_count)
 
-    for child in self.children:
-      # Negate child's Q-value because child's value is from the opponent's perspective
+    for child in node.children:
+      # Negate child's Q-value because child.current_player is the opponent
       q_value = -child.value_sum / child.visit_count
-      u_value = c * math.sqrt(math.log(self.visit_count) / child.visit_count)
+      u_value = self.c * math.sqrt(log_parent_visits / child.visit_count)
       ucb = q_value + u_value
 
       if ucb > best_ucb:
@@ -88,127 +60,86 @@ class Node:
         best_child = child
     return best_child
 
-  def expand(self):
-    # Pick a random untried move
-    valid_indices = np.where(self.expandable_moves == 1)[0]
-    action = random.choice(valid_indices)
-    self.expandable_moves[action] = 0
+  def expand(self, node):
+    idx = random.randrange(len(node.expandable_moves))
+    action = node.expandable_moves.pop(idx)
 
-    next_state = self.game.get_next_state(self.state, action, self.player)
-    child = Node(
-        self.game,
-        next_state,
-        parent=self,
-        action_taken=action,
-        player=-self.player,
-    )
-    self.children.append(child)
+    child = Node(node.state.child(action), parent=node, prev_action=action)
+    node.children.append(child)
     return child
 
-  def simulate(self):
-    # Check if the move that created this node already ended the game
-    value, is_terminal = self.game.get_value_and_terminated(
-        self.state, self.action_taken
-    )
-    if is_terminal:
-      # If terminal, the player who JUST moved (the parent) won, so it's -1 for current node's player
-      return -value
+  def simulate(self, node):
+    if node.state.is_terminal():
+      return node.state.player_return(node.current_player)
 
-    rollout_state = self.state.copy()
-    rollout_player = self.player
+    rollout_state = node.state.clone()
+    while not rollout_state.is_terminal():
+      action = random.choice(rollout_state.legal_actions())
+      rollout_state.apply_action(action)
 
-    while True:
-      valid_moves = self.game.get_valid_moves(rollout_state)
-      valid_indices = np.where(valid_moves == 1)[0]
-      action = random.choice(valid_indices)
-      rollout_state = self.game.get_next_state(
-          rollout_state, action, rollout_player
-      )
+    return rollout_state.player_return(node.current_player)
 
-      value, is_terminal = self.game.get_value_and_terminated(
-          rollout_state, action
-      )
-      if is_terminal:
-        # Return outcome relative to the player at the leaf node where simulation started
-        return value if rollout_player == self.player else -value
+  def backpropagate(self, node, value):
+    while node is not None:
+      node.value_sum += value
+      node.visit_count += 1
+      value = -value
+      node = node.parent
 
-      rollout_player = -rollout_player
-
-  def backpropagate(self, value):
-    self.value_sum += value
-    self.visit_count += 1
-    if self.parent is not None:
-      # Flip value sign at every level up the tree
-      self.parent.backpropagate(-value)
-
-
-class MCTS:
-
-  def __init__(self, game, num_searches=1000):
-    self.game = game
-    self.num_searches = num_searches
-
-  def search(self, state, player):
-    root = Node(self.game, state, player=player)
+  def search(self, state):
+    root = Node(state.clone())
 
     for _ in range(self.num_searches):
       node = root
 
       # 1. Selection
-      while node.is_fully_expanded():
-        node = node.select()
+      while self.is_fully_expanded(node):
+        node = self.select(node)
 
-      value, is_terminal = self.game.get_value_and_terminated(
-          node.state, node.action_taken
-      )
+      # 2. Expansion
+      if not node.state.is_terminal():
+        node = self.expand(node)
 
-      if not is_terminal:
-        # 2. Expansion
-        node = node.expand()
-        # 3. Simulation
-        value = node.simulate()
-      else:
-        # Node is already terminal (previous player won or drew)
-        value = -value
+      # 3. Simulation
+      value = self.simulate(node)
 
       # 4. Backpropagation
-      node.backpropagate(value)
+      self.backpropagate(node, value)
 
-    # Pick the move with the highest visit count
     best_child = max(root.children, key=lambda c: c.visit_count)
-    return best_child.action_taken
+    return best_child.prev_action
 
-
-# --- Play against the AI in your terminal ---
 if __name__ == "__main__":
-  game = ConnectFour()
-  mcts = MCTS(game, num_searches=1000)
-  state = game.get_initial_state()
-  player = 1  # Human = 1, AI = -1
+  game = pyspiel.load_game("connect_four")
+  state = game.new_initial_state()
+  mcts = MCTS(num_searches=5000)
 
-  while True:
-    print("\n" + str(state).replace("-1", "2"))
-    print(" 0 1 2 3 4 5 6")
+  while not state.is_terminal():
+    print("\n" + str(state))
+    print("0 1 2 3 4 5 6")
 
-    if player == 1:
-      valid = game.get_valid_moves(state)
-      action = int(input("Your move (0-6): "))
-      if valid[action] == 0:
+    if state.current_player() == 0:
+      legal = state.legal_actions()
+      try:
+        action = int(input("Your move (0-6): "))
+      except ValueError:
+        print("Please enter a number between 0 and 6.")
+        continue
+
+      if action not in legal:
         print("Invalid column!")
         continue
     else:
       print("AI is thinking...")
-      action = mcts.search(state, player)
+      action = mcts.search(state)
 
-    state = game.get_next_state(state, action, player)
-    value, is_terminal = game.get_value_and_terminated(state, action)
+    state.apply_action(action)
 
-    if is_terminal:
-      print("\n" + str(state).replace("-1", "2"))
-      if value == 1:
-        print(f"Player {1 if player == 1 else 2} wins!")
-      else:
-        print("It's a draw!")
-      break
-
-    player = -player
+  print("\n" + str(state))
+  returns = state.returns()
+  if returns[0] == 1.0:
+    print("You win!")
+  elif returns[1] == 1.0:
+    print("AI wins!")
+  else:
+    print("It's a draw!")
