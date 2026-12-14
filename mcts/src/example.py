@@ -92,15 +92,21 @@ def make_ucb1(c: float = math.sqrt(2)) -> Callable[[Node], Node]:
         Returns:
             The child Node maximizing the UCB1 score.
         """
-        log_parent_visits = math.log(node.visit_count)
-        return max(
-            node.children,
-            key=lambda child: (
-                # Negate child's Q-value because child.current_player is the opponent
-                (-child.value_sum / child.visit_count)
-                + c * math.sqrt(log_parent_visits / child.visit_count)
-            ),
-        )
+        best_children = []
+        best_children_ucb1 = -math.inf
+        for child in node.children:
+            child_ucb1 = -child.value_sum / child.visit_count + c * math.sqrt(
+                math.log(node.visit_count) / child.visit_count
+            )
+            if child_ucb1 > best_children_ucb1:
+                best_children_ucb1 = child_ucb1
+                best_children = [child]
+            elif child_ucb1 == best_children_ucb1:
+                best_children.append(child)
+
+        # break tie randomly
+        best_child = random.choice(best_children)
+        return best_child
 
     return ucb1
 
