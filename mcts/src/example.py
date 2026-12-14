@@ -21,6 +21,28 @@ state.returns()             -> Returns list[float] for both players: [1.0, -1.0]
 """
 
 
+"""
+UCB1 Formula & OpenSpiel Reward Adaptation:
+
+1. Classic UCB1 (assumes binary rewards in, where W_i = win count):
+       UCB1 = (W_i / n_i) + C * sqrt( ln(N) / n_i )
+
+2. OpenSpiel UCB1 (uses accumulated `state.returns()`, where V_i = total value):
+       UCB1 = (V_i / n_i) + C * sqrt( ln(N) / n_i )
+
+Where:
+    - W_i : Total wins for child node i (binary: 1 = win, 0 = loss)
+    - V_i : Total accumulated return from `state.returns()[player]` (e.g., [-1.0, 1.0])
+    - n_i : Visit count of child node i
+    - N   : Visit count of the parent node
+    - C   : Exploration constant (typically sqrt(2) for, or scaled for [-1, 1])
+
+Note:
+    Substituting V_i for W_i generalizes UCB1 to zero-sum games (win=+1, draw=0,
+    loss=-1) and non-binary score games without converting outcomes into win counts.
+"""
+
+
 class Node:
     def __init__(
         self,
