@@ -5,7 +5,7 @@ from collections.abc import Callable
 import pyspiel
 
 """
-OpenSpiel (pyspiel) Cheat Sheet for Connect Four MCTS
+OpenSpiel (pyspiel) Cheat Sheet for Connect Four Game
 -----------------------------------------------------
 pyspiel.load_game(name)     -> Loads C++ game engine ("connect_four"); returns pyspiel.Game.
 game.new_initial_state()    -> Creates empty 6x7 starting board; returns pyspiel.State.
@@ -42,6 +42,7 @@ class Node:
             state.current_player() if parent is None else 1 - parent.current_player
         )
 
+        # Children to be populated later. Initialized as [].
         self.children: list[Node] = []
         self.expandable_moves: list[int] = state.legal_actions()
         self.visit_count: int = 0
