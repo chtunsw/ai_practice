@@ -23,3 +23,6 @@ build-backend = "uv_build"
 dev = [
     "ruff>=0.17.7",
 ]
+
+[tool.ruff]
+target-version = "py314"
