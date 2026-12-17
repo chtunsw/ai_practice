@@ -95,11 +95,10 @@ def make_ucb1(c: float = math.sqrt(2)) -> Callable[[Node], Node]:
         best_children = []
         best_children_ucb1 = -math.inf
         for child in node.children:
-            # ??? how is value_sum calculated
-            # since the root node of the search is for your opponent,
-            # child.value_sum measures how good the move is for your opponent,
-            # so making it negative flips it into how good the move is for you,
-            # and you want to maximize your own score.
+            # since child nodes' player is the opponent of the current node's player,
+            # child.value_sum measures how good the move is for child nodes' player,
+            # so making it negative flips it into how good the move is for current node's player,
+            # and you want to maximize the score for current node's player.
             child_ucb1 = -child.value_sum / child.visit_count + c * math.sqrt(
                 math.log(node.visit_count) / child.visit_count
             )
