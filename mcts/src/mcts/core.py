@@ -245,9 +245,13 @@ class MCTS:
         root = Node(state)
 
         for _ in range(self.num_searches):
+            # 1. Selection
             leaf = self.select(root)
+            # 2. Expansion
             child = self.expand(leaf)
+            # 3. Simulation
             simulate_res = self.simulate(child)
+            # 4. Backpropagation
             self.backpropagate(child, simulate_res)
 
         best_action = self.find_best_action(root)
