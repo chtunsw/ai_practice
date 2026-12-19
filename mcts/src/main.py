@@ -1,7 +1,7 @@
 import pyspiel
 from open_spiel.python.bots import human
 
-# test connect_4 game
+# test connect_four game
 if __name__ == "__main__":
     game = pyspiel.load_game("connect_four")
     state = game.new_initial_state()
