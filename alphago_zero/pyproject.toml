@@ -7,7 +7,11 @@ authors = [
     { name = "chtunsw", email = "chtunsw@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "torch>=2.16.0",
+    "torchaudio>=2.11.1",
+    "torchvision>=0.29.2",
+]
 
 [project.scripts]
 alphago-zero = "alphago_zero:main"
