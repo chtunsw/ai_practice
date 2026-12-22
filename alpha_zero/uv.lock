@@ -12,7 +12,7 @@ wheels = [
 ]
 
 [[package]]
-name = "alphago-zero"
+name = "alpha-zero"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

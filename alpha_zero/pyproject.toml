@@ -1,5 +1,5 @@
 [project]
-name = "alphago-zero"
+name = "alpha-zero"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-alphago-zero = "alphago_zero:main"
+alpha-zero = "alpha_zero:main"
 
 [build-system]
 requires = ["uv_build>=0.13.16,<0.14.0"]
