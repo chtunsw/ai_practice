@@ -1,5 +1,5 @@
-import copy
 import math
+import os
 import random
 from collections import deque
 from collections.abc import Callable
@@ -21,7 +21,7 @@ if torch.cuda.is_available():
 
 
 # =====================================================================
-# 1. BOARD ENCODING & SYMMETRY AUGMENTATION (Connect 4: 6 rows x 7 cols)
+# 1. BOARD ENCODING (Connect 4: 6 rows x 7 cols)
 # =====================================================================
 def encode_state(state: pyspiel.State) -> np.ndarray:
     """Converts OpenSpiel state into a canonical (2, 6, 7) float32 tensor.
@@ -36,15 +36,6 @@ def encode_state(state: pyspiel.State) -> np.ndarray:
     if state.current_player() == 0:
         return obs[:2].copy()
     return obs[1::-1].copy()
-
-
-def flip_horizontal(
-    board: np.ndarray, policy: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Exploits Connect 4 horizontal symmetry to double training examples."""
-    flipped_board = np.flip(board, axis=2).copy()  # Flip width (columns 0..6)
-    flipped_policy = np.flip(policy, axis=0).copy()
-    return flipped_board, flipped_policy
 
 
 # =====================================================================
@@ -67,7 +58,7 @@ class ResBlock(nn.Module):
 
 class AlphaZeroNet(nn.Module):
     def __init__(
-        self, num_res_blocks: int = 4, channels: int = 64, action_size: int = 7
+        self, num_res_blocks: int = 8, channels: int = 128, action_size: int = 7
     ):
         super().__init__()
         self.action_size = action_size
@@ -238,7 +229,7 @@ class AlphaZeroMCTS:
         self,
         model: AlphaZeroNet,
         device: torch.device,
-        num_searches: int = 80,
+        num_searches: int = 5000,
         c_puct: float = 1.5,
         dirichlet_alpha: float = 1.0,
         dirichlet_epsilon: float = 0.25,
@@ -396,7 +387,7 @@ class AlphaZeroMCTS:
 
 
 # =====================================================================
-# 4. SELF-PLAY, TRAINING LOOP & ARENA EVALUATION
+# 4. SELF-PLAY & TRAINING LOOP
 # =====================================================================
 
 
@@ -407,13 +398,16 @@ class AlphaZeroTrainer:
         self.game = game
         self.device = device
         self.parallel_games = parallel_games
-        self.model = AlphaZeroNet(num_res_blocks=4, channels=64).to(device)
-        # Weight decay implements the c * ||theta||^2 L2 penalty from the paper
-        self.optimizer = torch.optim.Adam(
-            self.model.parameters(), lr=1e-3, weight_decay=1e-4
+        self.model = AlphaZeroNet(num_res_blocks=8, channels=128).to(device)
+        # AlphaZero optimizer: SGD with momentum and c * ||theta||^2 L2 penalty
+        self.optimizer = torch.optim.SGD(
+            self.model.parameters(),
+            lr=0.01,
+            momentum=0.9,
+            weight_decay=1e-4,
         )
         self.replay_buffer: deque[tuple[np.ndarray, np.ndarray, float]] = deque(
-            maxlen=30_000
+            maxlen=200_000
         )
 
     def _run_self_play_games(self, num_games: int, mcts: AlphaZeroMCTS) -> None:
@@ -450,20 +444,17 @@ class AlphaZeroTrainer:
                     for board, pi, player in histories[i]:
                         z = float(returns[player])
                         self.replay_buffer.append((board, pi, z))
-                        # Add horizontally mirrored symmetry sample
-                        flip_b, flip_p = flip_horizontal(board, pi)
-                        self.replay_buffer.append((flip_b, flip_p, z))
                 else:
                     next_active.append(i)
             active = next_active
 
-    def execute_self_play_game(self, num_searches: int = 80) -> None:
+    def execute_self_play_game(self, num_searches: int = 500) -> None:
         """Plays one full game against itself and stores (state, pi, z) tuples."""
         self.model.eval()
         mcts = AlphaZeroMCTS(self.model, self.device, num_searches=num_searches)
         self._run_self_play_games(1, mcts)
 
-    def execute_self_play_games(self, num_games: int, num_searches: int = 80) -> None:
+    def execute_self_play_games(self, num_games: int, num_searches: int = 500) -> None:
         """Plays num_games self-play games in parallel chunks sized for the GPU."""
         if num_games <= 0:
             return
@@ -475,7 +466,9 @@ class AlphaZeroTrainer:
             self._run_self_play_games(chunk, mcts)
             remaining -= chunk
 
-    def train_step(self, batch_size: int = 128, epochs: int = 4) -> dict[str, float]:
+    def train_step(
+        self, batch_size: int = 512, num_steps: int = 25
+    ) -> dict[str, float]:
         """Samples mini-batches and minimizes value and policy losses."""
         if len(self.replay_buffer) < batch_size:
             return {}
@@ -485,7 +478,7 @@ class AlphaZeroTrainer:
         # Indexing a deque by random position is O(n); copy its references once
         # so random.sample works on a list instead.
         buffer = list(self.replay_buffer)
-        for _ in range(epochs):
+        for _ in range(num_steps):
             batch = random.sample(buffer, batch_size)
             boards, pis, zs = zip(*batch)
             boards_t = torch.as_tensor(
@@ -516,89 +509,48 @@ class AlphaZeroTrainer:
             "policy_loss": total_p_loss / steps,
         }
 
-    def pit_models(
-        self, challenger: AlphaZeroNet, champion: AlphaZeroNet, num_games: int = 20
-    ) -> float:
-        """Evaluates challenger vs champion over num_games (alternating P1/P2)."""
-        challenger.eval()
-        champion.eval()
-        mcts_challenger = AlphaZeroMCTS(challenger, self.device, num_searches=50)
-        mcts_champion = AlphaZeroMCTS(champion, self.device, num_searches=50)
-        challenger_score = 0.0
-
-        # Play all arena games in lockstep so each side's moves are evaluated in batches.
-        states = [self.game.new_initial_state() for _ in range(num_games)]
-        challenger_players = [
-            game_idx % 2
-            for game_idx in range(num_games)  # Alternate who goes first
-        ]
-        active = list(range(num_games))
-
-        while active:
-            challenger_turn = [
-                i for i in active if states[i].current_player() == challenger_players[i]
-            ]
-            champion_turn = [
-                i for i in active if states[i].current_player() != challenger_players[i]
-            ]
-            actions: dict[int, int] = {}
-            if challenger_turn:
-                moves, _ = mcts_challenger.search_batch(
-                    [states[i] for i in challenger_turn], 0.0, add_noise=False
-                )
-                for i, action in zip(challenger_turn, moves):
-                    actions[i] = action
-            if champion_turn:
-                moves, _ = mcts_champion.search_batch(
-                    [states[i] for i in champion_turn], 0.0, add_noise=False
-                )
-                for i, action in zip(champion_turn, moves):
-                    actions[i] = action
-
-            next_active = []
-            for i in active:
-                states[i].apply_action(actions[i])
-                if states[i].is_terminal():
-                    result = states[i].player_return(challenger_players[i])
-                    if result == 1.0:
-                        challenger_score += 1.0
-                    elif result == 0.0:
-                        challenger_score += 0.5
-                else:
-                    next_active.append(i)
-            active = next_active
-
-        return challenger_score / num_games
-
     def run(
         self,
-        iterations: int = 30,
-        games_per_iter: int = 25,
-        num_searches: int = 80,
+        iterations: int = 500,
+        games_per_iter: int = 64,
+        num_searches: int = 500,
+        train_steps: int = 25,
+        batch_size: int = 512,
+        checkpoint_path: str | None = "alphazero_connect4.pt",
+        checkpoint_every: int = 10,
+        backup_dir: str | None = "az_backups",
+        backup_every: int = 50,
     ) -> AlphaZeroNet:
-        best_model = copy.deepcopy(self.model)
         for it in range(1, iterations + 1):
-            # 1. Self-Play Data Generation (always using current best model)
-            self.model.load_state_dict(best_model.state_dict())
+            # 1. Self-play data generation with the current network
             self.execute_self_play_games(games_per_iter, num_searches=num_searches)
 
-            # 2. Neural Network Training
-            metrics = self.train_step(batch_size=128, epochs=5)
+            # 2. Neural network training
+            metrics = self.train_step(batch_size=batch_size, num_steps=train_steps)
 
-            # 3. Arena Gating (AlphaGo Zero / AlphaZero evaluation check)
-            win_rate = self.pit_models(self.model, best_model, num_games=16)
-            promoted = win_rate >= 0.55
-            if promoted:
-                best_model = copy.deepcopy(self.model)
+            # Paper uses step-decayed learning rate
+            if it in {iterations // 2, (3 * iterations) // 4, (9 * iterations) // 10}:
+                for param_group in self.optimizer.param_groups:
+                    param_group["lr"] *= 0.1
 
             print(
-                f"Iter {it:02d} | Buffer: {len(self.replay_buffer):5d} | "
+                f"Iter {it:03d} | Buffer: {len(self.replay_buffer):6d} | "
                 f"V-Loss: {metrics.get('value_loss', 0):.4f} | "
                 f"P-Loss: {metrics.get('policy_loss', 0):.4f} | "
-                f"Arena WinRate: {win_rate:.2%} {'[PROMOTED]' if promoted else ''}"
+                f"LR: {self.optimizer.param_groups[0]['lr']:.5f}"
             )
+            if checkpoint_path and it % checkpoint_every == 0:
+                torch.save(self.model.state_dict(), checkpoint_path)
+            if backup_dir and it % backup_every == 0:
+                os.makedirs(backup_dir, exist_ok=True)
+                torch.save(
+                    self.model.state_dict(),
+                    os.path.join(backup_dir, f"iter_{it:03d}.pt"),
+                )
 
-        return best_model
+        if checkpoint_path:
+            torch.save(self.model.state_dict(), checkpoint_path)
+        return self.model
 
 
 # =====================================================================
@@ -610,13 +562,11 @@ if __name__ == "__main__":
     print(f"Training AlphaZero on Connect 4 using device: {device}")
     game = pyspiel.load_game("connect_four")
     trainer = AlphaZeroTrainer(game, device)
-    # Run training loop (~2 mins on GPU, ~1-2 hours on CPU for strong play)
-    trained_model = trainer.run(iterations=25, games_per_iter=25, num_searches=80)
-    torch.save(trained_model.state_dict(), "alphazero_connect4.pt")
+    trained_model = trainer.run()
 
-    # Play against the trained agent!
+    # Play against the trained agent (5000 MCTS simulations, same as paper)
     state = game.new_initial_state()
-    az_agent = AlphaZeroMCTS(trained_model, device, num_searches=200)
+    az_agent = AlphaZeroMCTS(trained_model, device)
     while not state.is_terminal():
         print("\n" + str(state))
         print("0 1 2 3 4 5 6")
