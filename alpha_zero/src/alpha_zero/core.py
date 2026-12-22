@@ -280,7 +280,8 @@ class AlphaZeroMCTS:
                 values[i] = float(values_batch[k])
                 legal_actions = state.legal_actions()
 
-                # Add Dirichlet exploration noise at the root during self-play
+                # Add Dirichlet exploration noise at the root during self-play.
+                # alpha is inverse-scaled for Connect 4's ~7 legal moves.
                 if add_noise_flags[i]:
                     noise = np.random.dirichlet(
                         [self.dirichlet_alpha] * len(legal_actions)
@@ -321,20 +322,21 @@ class AlphaZeroMCTS:
             )
 
     def _choose_action(self, root: Node, temperature: float) -> tuple[int, np.ndarray]:
-        """Build visit count distribution and sample the move to play."""
+        """Choose a move using temperature; return raw root visit distribution."""
         counts = np.zeros(self.action_size, dtype=np.float32)
         for child in root.children:
             counts[child.prev_action] = child.visit_count
 
+        # Training target pi is always the normalized root visit count.
+        pi = counts / counts.sum()
+
         if temperature == 0:
             best_actions = np.flatnonzero(counts == counts.max())
             chosen_action = int(np.random.choice(best_actions))
-            pi = np.zeros(self.action_size, dtype=np.float32)
-            pi[chosen_action] = 1.0
         else:
-            counts_temp = counts ** (1.0 / temperature)
-            pi = counts_temp / counts_temp.sum()
-            chosen_action = int(np.random.choice(self.action_size, p=pi))
+            play_probs = counts ** (1.0 / temperature)
+            play_probs = play_probs / play_probs.sum()
+            chosen_action = int(np.random.choice(self.action_size, p=play_probs))
 
         return chosen_action, pi
 
