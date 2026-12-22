@@ -1,5 +1,5 @@
-# Alphago Zero - Connect Four
+# AlphaZero - Connect Four
 
-[Mastering the Game of Go without Human Knowledge](https://discovery.ucl.ac.uk/id/eprint/10045895/1/agz_unformatted_nature.pdf)
+[A general reinforcement learning algorithm that masters chess, shogi, and Go through self-play](https://www.science.org/doi/10.1126/science.aar6404)
 
-Reproduction of Alphago Zero paper in Connect Four game.
+Reproduction of AlphaZero paper in Connect Four game.
