@@ -1,5 +1,7 @@
 # AlphaZero - Connect Four
 
+[A general reinforcement learning algorithm that masters chess, shogi, and Go through self-play](https://www.science.org/doi/10.1126/science.aar6404)
+
 ## Evaluate AlphaZero vs MCTS
 
 ```bash
